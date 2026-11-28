@@ -1,0 +1,11 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+.DS_Store
+cache/
+documents/
+master_data/
+output*/
+report*/summary.csv
+erp.py

@@ -1,0 +1,73 @@
+LLM INVOICE-TO-ERP EXTRACTION PIPELINE
+EVALUATION SUMMARY
+===================
+
+Run: Report 1
+Source: report1/summary.csv
+
+DATASET
+-------
+Evaluation dataset: 38 document IDs
+
+SUMMARY CSV
+-----------
+Document records present in summary.csv: 38
+
+ERP RECONCILIATION
+------------------
+ERP-reconciled documents: 30/38
+ERP mismatch documents: 8/38
+
+ERP-reconciled documents:
+DU-02
+DU-03
+DU-06
+DU-10
+DU-11
+HLD-01
+HLD-03
+HLD-08
+HLD-10
+INV-01
+INV-02
+INV-03
+INV-04
+INV-07
+INV-09
+INV-10
+INV-11
+INV-13
+INV-14
+INV-15
+INV-16
+INV-19
+INV-21
+INV-27
+INV-28
+INV-31
+INV-32
+INV-33
+INV-34
+INV-35
+
+ERP mismatch documents:
+DU-05
+HLD-05
+INV-06
+INV-20
+INV-25
+INV-26
+INV-36
+INV-37
+
+VALIDATION NOTE
+---------------
+ERP reconciliation is reported separately from grounding and
+structural validation.
+
+A zero ERP delta means that the extracted payable structure
+recomputed by the supplied ERP logic matches the target amount.
+It is not treated by itself as proof of complete correctness.
+
+The detailed document-level evidence is available in:
+report1/summary.csv
