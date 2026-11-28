@@ -1,141 +1,159 @@
+<div align="center">
+
 # LLM Invoice-to-ERP Extraction Pipeline
 
-## 1. Overview
+**Turn messy, multi-page invoice PDFs into structured payable records, then prove the numbers add up with deterministic ERP logic.**
 
-This project implements an AI-assisted document extraction pipeline for identifying payable invoices from PDF documents and producing structured payable data that can be validated against the supplied ERP calculation logic.
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![LLM](https://img.shields.io/badge/LLM-Claude%20%7C%20Gemini%20%7C%20Ollama-6B46C1)
+![PyMuPDF](https://img.shields.io/badge/PDF-PyMuPDF-0A7B83)
+![Validation](https://img.shields.io/badge/Validation-ERP%20%2B%20Grounding-2E8B57)
 
-Architecture:
+</div>
 
-```text
-PDF documents
-      ↓
-Page classification
-      ↓
-Document grouping
-      ↓
-LLM-based extraction
-      ↓
-Structured payable JSON
-      ↓
-Master-data matching
-      ↓
-ERP reconciliation
-      ↓
-Grounding / structural validation
-      ↓
-Validation report
-```
+---
 
-The goal is not only to extract text, but to preserve the document's financial structure and verify that the extracted values can reproduce the amount owed according to the supplied ERP logic.
+## Why this project exists
 
-## 2. Project Structure
+Accounts-payable teams receive invoices in every imaginable shape: scanned pages, multi-page statements, reminders stapled to real invoices, mixed currencies, `1,628.16` vs `1.628,16`. Reading them is easy for a vision LLM. **Trusting the result is the hard part**, because an LLM can return a plausible number that is simply wrong.
+
+This pipeline uses the LLM only for what it is good at (interpreting the document) and hands everything that must be *correct* to deterministic code:
 
 ```text
-.
-├── invoice_erp_pipeline.py     # main pipeline
-├── make_evaluation_summary.py  # builds report from summary.csv
-├── DESIGN.md
-├── README.md
-├── report1/evaluation_summary.txt
-├── .env.example
-└── requirements.txt
+LLM for document interpretation
+        +
+ERP logic for deterministic financial validation
+        +
+grounding checks for source evidence
+        +
+structural checks for document fidelity
 ```
 
-`output1/` contains generated payable outputs.
+A total that happens to match is **not** enough. The extracted structure (line items, line-level vs header-level tax, discounts, charges) must also mirror the source document.
 
-`report1/` contains validation and evaluation evidence.
+---
 
-## 3. Requirements
+## Pipeline at a glance
 
-Recommended:
+```mermaid
+flowchart TD
+    A[PDF documents] --> B[Page classification]
+    B --> C[Document grouping]
+    C --> D[Document-level LLM extraction<br/>schema-constrained JSON]
+    D --> E[Master-data matching<br/>suppliers, POs, tax, payment terms, accounts]
+    E --> F[ERP reconciliation<br/>recompute gross, compare to target]
+    F --> G[Grounding + structural validation]
+    G -->|problem found| H[Targeted repair]
+    H --> F
+    G -->|passes| I[Structured output + report]
+```
 
-- Python 3.10+
-- Windows/PowerShell or another Python-compatible environment
-- Anthropic API key for the hosted backend
+| Stage | What it does |
+|---|---|
+| **Page classification** | Separates real payables from reminders, statements, supporting pages, repeats, purchase-order material and unrelated documents. |
+| **Document grouping** | Groups pages of the same document using invoice number, supplier, page numbering, repeated headers, dates and PO references **before** extraction, so stray pages can't contaminate a payable. |
+| **LLM extraction** | A vision model reads the pages and fills a strict JSON schema. The prompt forbids invented balancing figures and preserves printed values, negatives, decimals and tax placement. |
+| **Master-data matching** | Codes (supplier, PO, tax, payment terms, chart of accounts) are matched against real master-data entries instead of being guessed. |
+| **ERP reconciliation** | The extracted parts are fed through the ERP calculation module. `delta = ERP gross − target`; a document reconciles when `|delta|` is within tolerance. |
+| **Grounding + structural validation** | Checks that numbers are supported by the document, that quantity × price − discount + tax is consistent per line, that tax is not silently moved from line to header, and that codes exist. |
+| **Targeted repair** | Only runs *after* validation flags a problem, so already-good documents are never rewritten and LLM calls are saved. |
 
-Create a virtual environment:
+---
 
-```powershell
+## Features
+
+- **Three interchangeable readers**: Anthropic Claude (hosted), Google Gemini (hosted), or local **Ollama** vision models for documents that must never leave the machine.
+- **Schema-constrained output** with recursively strict nested objects (`additionalProperties: false`) so malformed or unexpected fields are rejected, not silently accepted.
+- **Printed-total extraction**: individual tax components are kept separate from the document's printed total, avoiding the classic "summed the taxes twice" error.
+- **Validate-then-repair** loop that spends extra model calls only where needed.
+- **Cost control**: `--estimate` prints page count and projected USD cost with no API call; `--budget` caps spend.
+- **Response caching** so reruns don't pay twice for the same page.
+- **Offline self-test** (`--selftest`) that exercises the logic with mocked model responses and no API key.
+- **Evidence trail**: a per-document `summary.csv` (pages, invoice number, target, ERP gross, delta, grounding notes) and a human-readable evaluation summary.
+
+---
+## Quick start
+
+### 1. Install
+
+```bash
+git clone https://github.com/<your-username>/LLM-Invoice-to-ERP-Extraction-Pipeline.git
+cd LLM-Invoice-to-ERP-Extraction-Pipeline
+
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-```
-
-Install dependencies:
-
-```powershell
+source .venv/bin/activate        # Windows: .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
 
-Install the packages imported by `invoice_erp_pipeline.py`.
+### 2. Add your API key
 
-## 4. API Key
-
-PowerShell:
-
-```powershell
-$env:ANTHROPIC_API_KEY="YOUR_API_KEY"
+```bash
+cp .env.example .env
+# then edit .env and set ANTHROPIC_API_KEY (or GEMINI_API_KEY)
 ```
 
-Never commit the API key to the repository or ZIP.
+Keys are read from `.env` or the environment and are never written to outputs. `.env` is git-ignored.
 
-## 5. Run
+### 3. Provide your inputs
 
-Main command:
-
-```powershell
-python invoice_erp_pipeline.py --backend anthropic --hosted-model claude-sonnet-5-5 --repair-model claude-sonnet-5-5 
-```
-
-The pipeline supports command-line options such as:
+This repository ships **code and documentation only**. Bring your own data:
 
 ```text
---estimate
---only
---max-pages
---ref
---owed
---quotes
---no-repair
---backend
---hosted-model
---repair-model
---budget
+.
+├── documents/      # your invoice PDFs
+├── master_data/    # suppliers, POs, tax codes, payment terms, chart of accounts (JSON)
+└── erp.py          # your ERP calculation module (deterministic gross computation)
 ```
 
-Use:
+### 4. Run
 
-```powershell
-python invoice_erp_pipeline.py --help
+```bash
+# Sanity check, no model and no key needed
+python invoice_erp_pipeline.py --selftest
+
+# See page count and estimated cost before spending anything
+python invoice_erp_pipeline.py --estimate
+
+# Smoke test on a few documents
+python invoice_erp_pipeline.py --backend anthropic --only INV-01 HLD-01
+
+# Full run (every PDF in documents/ -> output1/)
+python invoice_erp_pipeline.py --backend anthropic \
+    --hosted-model claude-sonnet-5-5 --repair-model claude-sonnet-5-5
+
+# Fully local, nothing leaves your machine
+python invoice_erp_pipeline.py --backend ollama --model qwen3-vl:4b
 ```
 
-for the exact options in the current version.
+---
 
-## 6. Generated Output
+## Command-line options
 
-Generated structured results are stored in:
+| Option | Purpose |
+|---|---|
+| `--backend` | `anthropic`, `gemini`, `ollama`, or `auto` (default) |
+| `--hosted-model` / `--repair-model` | Model for extraction / for the repair pass |
+| `--model` | Ollama vision model (default `qwen3-vl:4b`) |
+| `--docs-dir`, `--out`, `--report-dir` | Input folder, output folder, report folder |
+| `--only ID [ID ...]` | Process only specific document IDs |
+| `--max-pages N` | Limit pages per document (`0` = all) |
+| `--estimate` | Print page count and estimated cost, make no API call |
+| `--budget USD` | Spending cap (default `4.5`) |
+| `--owed gross\|due` | Book the invoice gross (default) or the "amount due" |
+| `--quotes decline\|book` | Decline (default) or book estimates / proformas |
+| `--no-repair` | Skip the repair pass |
+| `--ref paddle` | Optional independent second read of scanned pages (grounding only) |
+| `--force` | Ignore the cache and re-extract |
+| `--selftest` | Offline logic tests with mocked responses |
+| `--list-models` | List the Gemini models your key can call |
 
-```text
-output1/
-```
+Run `python invoice_erp_pipeline.py --help` for the full list.
 
-Validation/evaluation artifacts are stored in:
+---
 
-```text
-report1/
-```
+## Output
 
-Important files:
-
-```text
-report1/summary.csv
-report1/evaluation_summary.txt
-```
-
-`summary.csv` records document-level information including document ID, pages, invoice number, target, ERP gross, delta, grounding information, and validation notes.
-
-## 7. Output Schema
-
-Each processed PDF follows the required AutoDraft structure:
+Each PDF produces one JSON file in the output folder:
 
 ```json
 {
@@ -145,176 +163,74 @@ Each processed PDF follows the required AutoDraft structure:
 }
 ```
 
-The exact required fields are defined by:
+- **`payables`** holds the booked records (header, lines, tax, charges, matched master-data codes).
+- **`declined`** records pages or documents deliberately not booked, with a reason (reminder, statement, quote, unrelated).
+
+Alongside the outputs, the report folder gets:
+
+- `summary.csv`: per-document ID, pages, invoice number, target, ERP gross, delta, grounding information and validation notes
+- `evaluation_summary.txt`: aggregate results (generate it with `python make_evaluation_summary.py`)
+
+The pipeline is built **not to invent financial values**: codes come from master data, amounts come from the document, and unresolved fields are left blank rather than guessed.
+
+---
+
+## Key engineering decisions
+
+**Structured output over free text.** Constraining the model to a strict schema makes downstream validation deterministic and removes a whole class of parsing failures.
+
+**Separate tax components from the printed total.** An early version summed extracted tax values and sometimes double-counted. The current version extracts each component *and* the printed total explicitly, instead of fabricating a balancing figure.
+
+**Preserve how it was printed.** Decimal separators, negative amounts, quantity, unit price, line total and tax values are kept as printed, and normalized only for comparison.
+
+**Validate before repair.** Repair is triggered only by a concrete validation failure (for example "target exists but ERP doesn't reconcile"). This saves cost and avoids damaging correct extractions.
+
+**Hosted vs local.** Local Ollama was tested for privacy and cost. It worked, but was too slow for multi-page workloads on a laptop, so the final run used a hosted Claude model. The local backend remains available for sensitive data and is the natural target for future GPU, quantization or hybrid-OCR work.
+
+---
+
+## Known limitations and next steps
+
+| Limitation | Planned improvement |
+|---|---|
+| Complex tables can confuse quantity, unit price and line total | Layout-aware OCR, table extraction, bounding boxes |
+| Locale ambiguity (`1,628.16` vs `1.628,16`) | Normalize for comparison while keeping the printed form as evidence |
+| Repeated or supporting pages complicate grouping | Stronger clustering on invoice number, supplier, dates, headers, PO refs, layout similarity |
+| Ambiguous day/month dates | Use supplier locale, payment terms and due-date relationships; leave blank if unresolved |
+| Plausible but unsupported LLM values | Field-level confidence scores, source coordinates, human-review queue |
+| Hosted API cost and connectivity | Smaller-model routing for easy cases, extraction caching, deterministic preprocessing |
+| Local inference latency | GPU acceleration, quantized models, batching, hybrid OCR + local LLM |
+
+---
+
+## Data and privacy
+
+This repository contains **no invoices, master data, ERP module, schema files, cached model responses or generated outputs**. Bring your own.
+
+- Keep API keys in `.env`. Never commit them.
+- For sensitive documents, use `--backend ollama` so nothing leaves the machine.
+- `.gitignore` already excludes `.env`, `documents/`, `master_data/`, `erp.py`, `cache/` and `output*/`.
+
+---
+
+## Repository layout
 
 ```text
-AUTODRAFT_SCHEMA.md
+.
+├── invoice_erp_pipeline.py      # main pipeline: classify, group, extract, match, reconcile, validate, repair
+├── make_evaluation_summary.py   # builds the evaluation summary from summary.csv
+├── DESIGN.md                    # detailed design notes and rationale
+├── report1/
+│   └── evaluation_summary.txt   # results of the first evaluation run
+├── requirements.txt
+├── .env.example
+└── .gitignore
 ```
 
-The implementation is designed not to invent financial values. Codes are matched against the supplied master data where applicable.
+For the full reasoning behind each stage, see [DESIGN.md](DESIGN.md).
 
-## 8. ERP Reconciliation
+---
 
-The supplied `erp.py` is used as the deterministic financial validator.
+## Tech stack
 
-Conceptually:
-
-```text
-extracted payable
-       ↓
-ERP calculation
-       ↓
-ERP gross
-       ↓
-compare with target
-```
-
-A zero ERP delta means that the extracted payable structure recomputes to the target amount within the selected tolerance.
-
-ERP reconciliation is reported separately from grounding and structural validation. A zero delta alone is not treated as proof of complete correctness.
-
-## 9. Model Experiments
-
-### Ollama
-
-Ollama was tested as a local LLM option.
-
-Advantages included local processing and avoiding a hosted API. However, it was significantly slower for the multi-page extraction workload.
-
-The final run therefore used a hosted Anthropic model.
-
-Possible future improvements for local inference include GPU acceleration, quantization, smaller/faster models, batching, and hybrid local preprocessing.
-
-### Anthropic
-
-Anthropic was used for the final hosted extraction workflow because it provided practical latency and structured-output support.
-
-## 10. Important Changes Before Output1
-
-The pipeline was iteratively improved from the earlier `invoice_erp_pipeline.py` version.
-
-### Structured output
-
-Extraction was moved toward schema-constrained structured output to reduce malformed responses and make downstream validation deterministic.
-
-### Strict schema handling
-
-Nested object schemas were recursively made strict, including:
-
-```text
-additionalProperties = false
-```
-
-where required by the structured-output API.
-
-### Numeric extraction
-
-An earlier approach could incorrectly combine multiple tax values when determining total tax.
-
-The revised approach distinguishes:
-
-```text
-individual tax components
-```
-
-from:
-
-```text
-printed document total
-```
-
-The printed total is extracted explicitly where available instead of creating an inferred balancing value.
-
-### Monetary-value preservation
-
-The extraction prompt was strengthened to preserve:
-
-- decimal separators
-- negative amounts
-- printed monetary values
-- quantity
-- unit price
-- line total
-- tax values
-- document totals
-
-The model is discouraged from changing values just to force ERP reconciliation.
-
-### Tax placement
-
-Line-level tax and header-level tax are kept distinct because the target schema requires financial placement to mirror the source document.
-
-### Document grouping
-
-Multi-page documents are grouped before final extraction so repeated/supporting/unrelated pages are less likely to contaminate a payable.
-
-### Validation before repair
-
-The pipeline validates an extraction before attempting repair. This reduces unnecessary LLM calls and avoids rewriting already-good documents.
-
-
-## 12. Limitations and Improvements
-
-### Complex PDF/table layouts
-
-Columns can be confused, particularly quantity, unit price, and line total.
-
-**Fix:** use layout-aware OCR, table extraction, bounding boxes, or vision-language models.
-
-### Decimal/locale ambiguity
-
-Values can appear as `1,628.16`, `1.628,16`, or `1628.16`.
-
-**Fix:** normalize numbers for comparison while retaining the original printed representation for evidence.
-
-### Multi-page repetition
-
-Supporting or repeated pages can complicate grouping.
-
-**Fix:** stronger document clustering using invoice number, supplier, dates, page headers, PO references, and layout similarity.
-
-### Ambiguous dates
-
-Some documents do not establish day/month ordering.
-
-**Fix:** use supplier locale, payment terms, due-date relationships, and other document evidence; leave unresolved values blank rather than inventing them.
-
-### LLM hallucination
-
-A model may produce plausible but unsupported values.
-
-**Fix:** combine structured output, grounding checks, ERP validation, confidence scores, and human review for unresolved cases.
-
-### API dependency and cost
-
-Hosted inference requires connectivity and incurs cost.
-
-**Fix:** cache results, use smaller models for easy cases, preprocess deterministically, and reserve stronger models for difficult cases.
-
-### Ollama latency
-
-The tested Ollama setup was too slow for this workload.
-
-**Fix:** GPU acceleration, quantization, faster local models, batching, or a hybrid OCR/local-LLM architecture.
-
-## 13. Future Production Improvements
-
-A production-oriented version could add:
-
-1. OCR/layout-aware preprocessing.
-2. Vision-language extraction for scanned PDFs.
-3. Deterministic table extraction.
-4. Field-level confidence and source coordinates.
-5. Stronger document clustering.
-6. Extraction caching.
-7. Smaller-model routing.
-8. Human-review queues.
-9. Automated regression tests.
-10. Better grounding normalization.
-
-## 14. Data and Privacy
-
-This repository contains code and documentation only. Source invoices, master data, the ERP calculation module (`erp.py`), the output schema, model-response caches and generated outputs are not included. To run the pipeline, place your own PDFs in `documents/`, your reference data in `master_data/`, and an `erp.py` exposing your ERP calculation logic next to the script.
-
-- Copy `.env.example` to `.env` and add your own key. Never commit `.env`.
-- For sensitive documents, use the local Ollama backend (`--backend ollama`) so nothing leaves the machine.
+Python · Anthropic Claude API · Google Gemini API · Ollama (local vision models) · PyMuPDF · Requests · optional PaddleOCR reference reader
